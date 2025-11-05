@@ -27,8 +27,8 @@ def check_and_ingest_data():
 
         # 2. If no data, run ingest script
         print("    No data found. Starting data ingestion...")
-        # Path is relative to this launcher.py file
-        sql_file_path = os.path.join(os.path.dirname(__file__), '..', 'Data_Ingest', 'ingest_data.sql')
+        # Path is relative to this launcher.py file - using football data
+        sql_file_path = os.path.join(os.path.dirname(__file__), '..', 'Data_Ingest', 'ingest_football_data.sql')
         
         with open(sql_file_path, 'r', encoding='utf-8') as f:
             sql_script = f.read()

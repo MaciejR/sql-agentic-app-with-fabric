@@ -1,5 +1,6 @@
 # import urllib.parse
 import uuid
+import random
 from datetime import datetime
 import json
 import time
@@ -154,11 +155,13 @@ def reconstruct_messages_from_history(history_data):
     # Return both the memory saver and the historical messages
     return MemorySaver(), messages
 
-# Banking Database Models
+# Football Database Models
+# Note: Using original table names for database compatibility
+# User model represents Football Teams
 class User(db.Model):
     __tablename__ = 'users'
-    id = db.Column(db.String(255), primary_key=True, default=lambda: f"user_{uuid.uuid4()}")
-    name = db.Column(db.String(255), nullable=False)
+    id = db.Column(db.String(255), primary_key=True, default=lambda: f"team_{uuid.uuid4()}")
+    name = db.Column(db.String(255), nullable=False)  # Team name
     email = db.Column(db.String(255), unique=True, nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     accounts = db.relationship('Account', backref='user', lazy=True)
@@ -166,28 +169,30 @@ class User(db.Model):
     def to_dict(self):
         return to_dict_helper(self)
 
+# Account model represents Football Players
 class Account(db.Model):
     __tablename__ = 'accounts'
-    id = db.Column(db.String(255), primary_key=True, default=lambda: f"acc_{uuid.uuid4()}")
-    user_id = db.Column(db.String(255), db.ForeignKey('users.id'), nullable=False)
-    account_number = db.Column(db.String(255), unique=True, nullable=False, default=lambda: str(uuid.uuid4().int)[:12])
-    account_type = db.Column(db.String(50), nullable=False)
-    balance = db.Column(db.Float, nullable=False)
-    name = db.Column(db.String(255), nullable=False)
+    id = db.Column(db.String(255), primary_key=True, default=lambda: f"player_{uuid.uuid4()}")
+    user_id = db.Column(db.String(255), db.ForeignKey('users.id'), nullable=False)  # Team ID
+    account_number = db.Column(db.String(255), unique=True, nullable=False, default=lambda: str(uuid.uuid4().int)[:12])  # Jersey number
+    account_type = db.Column(db.String(50), nullable=False)  # Position (GK, DEF, MID, FWD)
+    balance = db.Column(db.Float, nullable=False)  # Market value in millions
+    name = db.Column(db.String(255), nullable=False)  # Player name
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     def to_dict(self):
         return to_dict_helper(self)
 
+# Transaction model represents Player Transfers and Match Events
 class Transaction(db.Model):
     __tablename__ = 'transactions'
     id = db.Column(db.String(255), primary_key=True, default=lambda: f"txn_{uuid.uuid4()}")
-    from_account_id = db.Column(db.String(255), db.ForeignKey('accounts.id'))
+    from_account_id = db.Column(db.String(255), db.ForeignKey('accounts.id'))  # Player ID
     to_account_id = db.Column(db.String(255), db.ForeignKey('accounts.id'))
-    amount = db.Column(db.Float, nullable=False)
-    type = db.Column(db.String(50), nullable=False)
+    amount = db.Column(db.Float, nullable=False)  # Transfer fee or event count
+    type = db.Column(db.String(50), nullable=False)  # transfer, loan, match_event
     description = db.Column(db.String(255))
-    category = db.Column(db.String(255))
+    category = db.Column(db.String(255))  # Transfer In/Out, Goal, Assist, Card
     status = db.Column(db.String(50), nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
@@ -209,62 +214,70 @@ def call_analytics_service(endpoint, method='POST', data=None):
         return None
 
 
-# AI Chatbot Tool Definitions (same as before)
-def get_user_accounts(user_id: str = fixed_user_id) -> str:
-    """Retrieves all accounts for a given user."""
+# AI Chatbot Tool Definitions for Football
+def get_team_players(team_id: str = fixed_user_id) -> str:
+    """Retrieves all players for a given team."""
     try:
-        accounts = Account.query.filter_by(user_id=user_id).all()
-        if not accounts:
-            return "No accounts found for this user."
+        players = Account.query.filter_by(user_id=team_id).all()
+        if not players:
+            return "No players found for this team."
         return json.dumps([
-            {"name": acc.name, "account_type": acc.account_type, "balance": acc.balance} 
-            for acc in accounts
+            {
+                "name": player.name,
+                "position": player.account_type,
+                "jersey_number": player.account_number,
+                "market_value_millions": player.balance
+            }
+            for player in players
         ])
     except Exception as e:
-        return f"Error retrieving accounts: {str(e)}"
+        return f"Error retrieving players: {str(e)}"
 
-def get_transactions_summary(user_id: str = fixed_user_id, time_period: str = 'this month', account_name: str = None) -> str:
-    """Provides a summary of the user's spending. Can be filtered by a time period and a specific account."""
+def get_player_statistics(team_id: str = fixed_user_id, time_period: str = 'this season', player_name: str = None) -> str:
+    """Provides statistics for players including goals, assists, and cards. Can be filtered by time period and specific player."""
     try:
-        query = db.session.query(Transaction.category, db.func.sum(Transaction.amount).label('total_spent')).filter(
-            Transaction.type == 'payment'
+        # Query for match events (goals, assists, cards)
+        query = db.session.query(
+            Transaction.category,
+            db.func.sum(Transaction.amount).label('total_count')
+        ).filter(
+            Transaction.type == 'match_event'
         )
-        if account_name:
-            account = Account.query.filter_by(user_id=user_id, name=account_name).first()
-            if not account:
-                return json.dumps({"status": "error", "message": f"Account '{account_name}' not found."})
-            query = query.filter(Transaction.from_account_id == account.id)
+
+        if player_name:
+            player = Account.query.filter_by(user_id=team_id, name=player_name).first()
+            if not player:
+                return json.dumps({"status": "error", "message": f"Player '{player_name}' not found."})
+            query = query.filter(Transaction.from_account_id == player.id)
         else:
-            user_accounts = Account.query.filter_by(user_id=user_id).all()
-            account_ids = [acc.id for acc in user_accounts]
-            query = query.filter(Transaction.from_account_id.in_(account_ids))
+            team_players = Account.query.filter_by(user_id=team_id).all()
+            player_ids = [p.id for p in team_players]
+            query = query.filter(Transaction.from_account_id.in_(player_ids))
 
         end_date = datetime.utcnow()
         if 'last 6 months' in time_period.lower():
             start_date = end_date - relativedelta(months=6)
-        elif 'this year' in time_period.lower():
+        elif 'this year' in time_period.lower() or 'this season' in time_period.lower():
             start_date = end_date.replace(month=1, day=1, hour=0, minute=0, second=0)
         else:
             start_date = end_date.replace(day=1, hour=0, minute=0, second=0)
-        
+
         query = query.filter(Transaction.created_at.between(start_date, end_date))
         results = query.group_by(Transaction.category).order_by(db.func.sum(Transaction.amount).desc()).all()
-        total_spending = sum(r.total_spent for r in results)
-        
-        summary_details = {
-            "total_spending": round(total_spending, 2),
+
+        stats_details = {
             "period": time_period,
-            "account_filter": account_name or "All Accounts",
-            "top_categories": [{"category": r.category, "amount": round(r.total_spent, 2)} for r in results[:3]]
+            "player_filter": player_name or "All Players",
+            "statistics": [{"event_type": r.category, "count": int(r.total_count)} for r in results]
         }
 
         if not results:
-            return json.dumps({"status": "success", "summary": f"You have no spending for the period '{time_period}' in account '{account_name or 'All Accounts'}'."})
+            return json.dumps({"status": "success", "summary": f"No statistics found for the period '{time_period}' for '{player_name or 'All Players'}'."})
 
-        return json.dumps({"status": "success", "summary": summary_details})
+        return json.dumps({"status": "success", "summary": stats_details})
     except Exception as e:
-        print(f"ERROR in get_transactions_summary: {e}")
-        return json.dumps({"status": "error", "message": f"An error occurred while generating the transaction summary."})
+        print(f"ERROR in get_player_statistics: {e}")
+        return json.dumps({"status": "error", "message": f"An error occurred while generating player statistics."})
 
 def search_support_documents(user_question: str) -> str:
     """Searches the knowledge base for answers to customer support questions using vector search."""
@@ -284,79 +297,109 @@ def search_support_documents(user_question: str) -> str:
         print(f"ERROR in search_support_documents: {e}")
         return "An error occurred while searching for support documents."
 
-def create_new_account(user_id: str = fixed_user_id, account_type: str = 'checking', name: str = None, balance: float = 0.0) -> str:
-    """Creates a new bank account for the user."""
+def register_new_player(team_id: str = fixed_user_id, position: str = 'MID', name: str = None, market_value: float = 10.0, jersey_number: str = None) -> str:
+    """Registers a new player for the team."""
     if not name:
-        return json.dumps({"status": "error", "message": "An account name is required."})
+        return json.dumps({"status": "error", "message": "A player name is required."})
+    if not jersey_number:
+        jersey_number = str(random.randint(1, 99))
     try:
-        new_account = Account(user_id=user_id, account_type=account_type, balance=balance, name=name)
-        db.session.add(new_account)
+        new_player = Account(
+            user_id=team_id,
+            account_type=position,
+            balance=market_value,
+            name=name,
+            account_number=jersey_number
+        )
+        db.session.add(new_player)
         db.session.commit()
         return json.dumps({
-            "status": "success", "message": f"Successfully created new {account_type} account '{name}' with balance ${balance:.2f}.",
-            "account_id": new_account.id, "account_name": new_account.name
+            "status": "success",
+            "message": f"Successfully registered new {position} player '{name}' with jersey #{jersey_number} and market value £{market_value:.2f}M.",
+            "player_id": new_player.id,
+            "player_name": new_player.name
         })
     except Exception as e:
         db.session.rollback()
-        return f"Error creating account: {str(e)}"
+        return f"Error registering player: {str(e)}"
 
-def transfer_money(user_id: str = fixed_user_id, from_account_name: str = None, to_account_name: str = None, amount: float = 0.0, to_external_details: dict = None) -> str:
-    """Transfers money between user's accounts or to an external account."""
-    if not from_account_name or (not to_account_name and not to_external_details) or amount <= 0:
-        return json.dumps({"status": "error", "message": "Missing required transfer details."})
+def transfer_player(from_team_id: str = fixed_user_id, player_name: str = None, to_team_name: str = None, transfer_fee: float = 0.0) -> str:
+    """Transfers a player to another team."""
+    if not player_name or not to_team_name or transfer_fee <= 0:
+        return json.dumps({"status": "error", "message": "Missing required transfer details (player name, destination team, transfer fee)."})
     try:
-        from_account = Account.query.filter_by(user_id=user_id, name=from_account_name).first()
-        if not from_account:
-            return json.dumps({"status": "error", "message": f"Account '{from_account_name}' not found."})
-        if from_account.balance < amount:
-            return json.dumps({"status": "error", "message": "Insufficient funds."})
-        
-        to_account = None
-        if to_account_name:
-            to_account = Account.query.filter_by(user_id=user_id, name=to_account_name).first()
-            if not to_account:
-                 return json.dumps({"status": "error", "message": f"Recipient account '{to_account_name}' not found."})
-        
-        new_transaction = Transaction(
-            from_account_id=from_account.id, to_account_id=to_account.id if to_account else None,
-            amount=amount, type='transfer', description=f"Transfer to {to_account_name or to_external_details.get('name', 'External')}",
-            category='Transfer', status='completed'
+        # Find the player
+        player = Account.query.filter_by(user_id=from_team_id, name=player_name).first()
+        if not player:
+            return json.dumps({"status": "error", "message": f"Player '{player_name}' not found in your team."})
+
+        # Find the destination team
+        to_team = User.query.filter_by(name=to_team_name).first()
+        if not to_team:
+            return json.dumps({"status": "error", "message": f"Team '{to_team_name}' not found."})
+
+        # Create transfer record
+        new_transfer = Transaction(
+            from_account_id=player.id,
+            to_account_id=None,
+            amount=transfer_fee,
+            type='transfer',
+            description=f"Transfer from team to {to_team_name}",
+            category='Transfer Out',
+            status='completed'
         )
-        from_account.balance -= amount
-        if to_account:
-            to_account.balance += amount
-        db.session.add(new_transaction)
+
+        # Update player's team
+        player.user_id = to_team.id
+
+        db.session.add(new_transfer)
         db.session.commit()
-        return json.dumps({"status": "success", "message": f"Successfully transferred ${amount:.2f}."})
+        return json.dumps({
+            "status": "success",
+            "message": f"Successfully transferred {player_name} to {to_team_name} for £{transfer_fee:.2f}M."
+        })
     except Exception as e:
         db.session.rollback()
         return f"Error during transfer: {str(e)}"
 
-# Banking API Routes
+# Football API Routes (using original endpoint names for compatibility)
 @app.route('/api/accounts', methods=['GET', 'POST'])
 def handle_accounts():
-    user_id = fixed_user_id
+    """API endpoint for players (accounts = players)"""
+    team_id = fixed_user_id
     if request.method == 'GET':
-        accounts = Account.query.filter_by(user_id=user_id).all()
-        return jsonify([acc.to_dict() for acc in accounts])
+        players = Account.query.filter_by(user_id=team_id).all()
+        return jsonify([player.to_dict() for player in players])
     if request.method == 'POST':
         data = request.json
-        account_str = create_new_account(user_id=user_id, account_type=data.get('account_type'), name=data.get('name'), balance=data.get('balance', 0))
-        return jsonify(json.loads(account_str)), 201
-    
+        player_str = register_new_player(
+            team_id=team_id,
+            position=data.get('account_type', 'MID'),
+            name=data.get('name'),
+            market_value=data.get('balance', 10.0),
+            jersey_number=data.get('account_number')
+        )
+        return jsonify(json.loads(player_str)), 201
+
 @app.route('/api/transactions', methods=['GET', 'POST'])
 def handle_transactions():
-    user_id = fixed_user_id
+    """API endpoint for transfers and match events (transactions = transfers/events)"""
+    team_id = fixed_user_id
     if request.method == 'GET':
-        accounts = Account.query.filter_by(user_id=user_id).all()
-        account_ids = [acc.id for acc in accounts]
-        transactions = Transaction.query.filter((Transaction.from_account_id.in_(account_ids)) | (Transaction.to_account_id.in_(account_ids))).order_by(Transaction.created_at.desc()).all()
-        return jsonify([t.to_dict() for t in transactions])
+        players = Account.query.filter_by(user_id=team_id).all()
+        player_ids = [p.id for p in players]
+        transfers = Transaction.query.filter(
+            (Transaction.from_account_id.in_(player_ids)) |
+            (Transaction.to_account_id.in_(player_ids))
+        ).order_by(Transaction.created_at.desc()).all()
+        return jsonify([t.to_dict() for t in transfers])
     if request.method == 'POST':
         data = request.json
-        result_str = transfer_money(
-            user_id=user_id, from_account_name=data.get('from_account_name'), to_account_name=data.get('to_account_name'),
-            amount=data.get('amount'), to_external_details=data.get('to_external_details')
+        result_str = transfer_player(
+            from_team_id=team_id,
+            player_name=data.get('from_account_name'),
+            to_team_name=data.get('to_account_name'),
+            transfer_fee=data.get('amount', 0)
         )
         result = json.loads(result_str)
         status_code = 201 if result.get("status") == "success" else 400
@@ -389,21 +432,24 @@ def chatbot():
 
     # Extract current user message
     user_message = messages[-1].get("content", "")
-    tools = [get_user_accounts, get_transactions_summary,
-            search_support_documents, create_new_account,
-            transfer_money]
+    tools = [get_team_players, get_player_statistics,
+            search_support_documents, register_new_player,
+            transfer_player]
 
-    # Initialize banking agent
+    # Initialize football agent
     banking_agent = create_react_agent(
         model=ai_client,
         tools=tools,
         checkpointer=session_memory,
         prompt="""
-        - You are a customer support agent.
-        - You can use the provided tools to answer user questions and perform tasks.
+        - You are a football team management assistant.
+        - You help manage Premier League teams, players, transfers, and statistics.
+        - You can use the provided tools to answer questions about players, statistics, transfers, and team information.
+        - When discussing market values or transfer fees, use millions (M) as the unit (e.g., £50M).
+        - Player positions are: GK (Goalkeeper), DEF (Defender), MID (Midfielder), FWD (Forward).
         - If you were unable to find an answer, inform the user.
-        - Do not use your general knowledge to answer questions.""",
-        name = "banking_agent_v1"
+        - Do not use your general knowledge to answer questions - use the tools provided.""",
+        name = "football_agent_v1"
     )
     
     # Thread config for session management
@@ -442,7 +488,7 @@ def chatbot():
     })
 
 def initialize_banking_app():
-    """Initialize banking app when called from combined launcher."""
+    """Initialize football app when called from combined launcher."""
     with app.app_context():
         db.create_all()
-        print("[Banking Service] Database tables initialized")
+        print("[Football Service] Database tables initialized")
